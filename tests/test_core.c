@@ -10,6 +10,10 @@
  *    formula, for the tonal mix. Reported as SNR in dB.
  * 5. Level: peak lands at 0.89 full scale, like the prototype.
  * 6. Deterministic: two renders are identical.
+ * 7. Seek and stride land exactly where stepping one frame at a time does.
+ * 8. Stream mode: stepped prepare equals one-shot prepare, a retune that
+ *    reuses tables equals a fresh build, seek lines voices up exactly, and
+ *    the level stays within 1.5 dB of the exactly measured loop mode.
  */
 
 #include <math.h>
@@ -175,6 +179,111 @@ static void test_seamless(int idx, uint32_t rate)
     free(one);
 }
 
+static void test_seek_stride(void)
+{
+    printf("seek and stride:\n");
+    const uint32_t frames = 441000;
+    const uint32_t cyc[] = { 1, 3, 1468, 2933, 99991 };
+    int ok = 1;
+    for (unsigned c = 0; c < sizeof cyc / sizeof cyc[0]; c++) {
+        nal_lphase_t a, b, s16;
+        nal_lphase_init(&a, cyc[c], frames, 0.37);
+        b = a;
+        s16 = a;
+        nal_lphase_stride(&s16, 16);
+        for (uint32_t k = 0; k < 300000; k++) {
+            if (k % 16 == 0 && nal_lphase_next(&s16) != a.phase) ok = 0;
+            if (k % 7919 == 0) {
+                nal_lphase_seek(&b, k);
+                if (b.phase != a.phase || b.rem != a.rem) ok = 0;
+                if (nal_lphase_at(&a, k) != a.phase) ok = 0;
+            }
+            nal_lphase_next(&a);
+        }
+    }
+    CHECK(ok, "seek or stride disagrees with stepping");
+    printf("  %s\n", ok ? "exact" : "MISMATCH");
+}
+
+static nal_drone_t g_e;
+
+static double rms16(const int16_t *x, size_t n)
+{
+    double s = 0;
+    for (size_t i = 0; i < n; i++) s += (double)x[i] * x[i];
+    return sqrt(s / (double)n);
+}
+
+static void test_stream(int idx)
+{
+    const nal_drone_params_t *p = &nal_presets[idx];
+    const uint32_t rate = 22050;
+    const char *name = p->name;
+
+    /* Stepped with a small budget equals one shot. */
+    if (nal_drone_prepare_stream(&g_d, p, rate, 0) != 0) {
+        CHECK(0, "%s: prepare_stream", name);
+        return;
+    }
+    nal_drone_begin_stream(&g_e, p, rate, 0);
+    int steps = 0;
+    while (!nal_drone_step(&g_e, 97)) steps++;
+    CHECK(g_e.tonal_peak_l == g_d.tonal_peak_l && g_e.mix_peak == g_d.mix_peak
+          && g_e.noise_k_l == g_d.noise_k_l, "%s: stepped prepare differs", name);
+
+    uint32_t n = g_d.loop.frames;
+    int16_t *a = malloc((size_t)n * 2 * sizeof *a);
+    int16_t *b = malloc((size_t)n * 2 * sizeof *b);
+    nal_drone_stream(&g_d, a, n);
+    nal_drone_stream(&g_e, b, n);
+    CHECK(!memcmp(a, b, (size_t)n * 4), "%s: stepped drone sounds different",
+          name);
+
+    /* Level against loop mode, measured exactly. */
+    double rs = rms16(a, (size_t)n * 2);
+    nal_drone_prepare(&g_e, p, rate);
+    uint32_t nl = g_e.loop.frames;
+    nal_drone_render(&g_e, b, nl);
+    double rl = rms16(b, (size_t)nl * 2);
+    double db = 20 * log10(rs / rl);
+    int peak = 0;
+    for (uint32_t i = 0; i < 2 * n; i++) if (abs(a[i]) > peak) peak = abs(a[i]);
+
+    /* Retune that changes nothing about pitch reuses every table. */
+    nal_drone_params_t q = *p;
+    q.width = 0.1;
+    nal_drone_prepare_stream(&g_d, p, rate, 0);
+    nal_drone_begin_stream(&g_e, &q, rate, &g_d);
+    int reused = 1;
+    for (int i = 0; i < g_e.voices; i++) reused &= g_e.v[i].built;
+    while (!nal_drone_step(&g_e, 0)) {}
+    CHECK(reused, "%s: retune rebuilt tables", name);
+    CHECK(!memcmp(g_e.table, g_d.table, (size_t)g_d.voices * sizeof g_d.table[0]),
+          "%s: reused tables differ", name);
+
+    /* Seek: play 123457 frames on one, seek the other there. Tonal output
+       must match sample for sample (gains match, only width differs, so
+       compare with the same params). */
+    nal_drone_begin_stream(&g_e, p, rate, &g_d);
+    while (!nal_drone_step(&g_e, 0)) {}
+    nal_drone_stream(&g_d, a, 123457);
+    nal_drone_seek(&g_e, g_d.pos);
+    int same = 1;
+    for (int k = 0; k < 5000; k++) {
+        int32_t l1, r1, l2, r2;
+        nal_drone_tonal_next(&g_d, &l1, &r1);
+        nal_drone_tonal_next(&g_e, &l2, &r2);
+        if (l1 != l2 || r1 != r2) same = 0;
+    }
+    CHECK(same, "%s: seek does not line up", name);
+
+    printf("  %-11s %d steps  level vs loop mode %+.2f dB  peak %d  reuse %s  seek %s\n",
+           name, steps + 1, db, peak, reused ? "yes" : "no", same ? "exact" : "OFF");
+    CHECK(fabs(db) < 1.5, "%s: stream level off by %.2f dB", name, db);
+    free(a);
+    free(b);
+}
+
 int main(void)
 {
     test_lphase();
@@ -187,6 +296,9 @@ int main(void)
     printf("accuracy:\n");
     for (int i = 0; i < NAL_PRESET_COUNT; i++) test_accuracy(i, 11025);
     test_accuracy(2, 22050);
+    test_seek_stride();
+    printf("stream mode (22050 Hz, %d s period):\n", NAL_DRONE_STREAM_SECONDS);
+    for (int i = 0; i < NAL_PRESET_COUNT; i++) test_stream(i);
 
     printf(g_fail ? "\n%d check(s) FAILED\n" : "\nall checks passed\n", g_fail);
     return g_fail ? 1 : 0;

@@ -27,6 +27,15 @@ int nal_loop_plan(nal_loop_t *lp, uint32_t rate, uint32_t seconds)
     return 0;
 }
 
+int nal_loop_plan_stream(nal_loop_t *lp, uint32_t rate, uint32_t seconds)
+{
+    if (!rate_ok(rate) || seconds == 0 || seconds > 600) return -1;
+    lp->rate = rate;
+    lp->seconds = seconds;
+    lp->frames = rate * seconds;
+    return 0;
+}
+
 uint32_t nal_loop_cycles(const nal_loop_t *lp, double hz)
 {
     long c = nal_lround(hz * (double)lp->seconds);

@@ -24,6 +24,10 @@ typedef struct {
    Returns 0, or -1 for an unsupported rate or a loop over budget. */
 int nal_loop_plan(nal_loop_t *lp, uint32_t rate, uint32_t seconds);
 
+/* Plan a streaming period: no file, so no budget. The sound still repeats
+   every `seconds`, which sets how finely frequencies and LFOs can be placed. */
+int nal_loop_plan_stream(nal_loop_t *lp, uint32_t rate, uint32_t seconds);
+
 /* Whole cycles per loop closest to `hz`, at least 1. */
 uint32_t nal_loop_cycles(const nal_loop_t *lp, double hz);
 

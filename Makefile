@@ -2,6 +2,7 @@
 #
 #   make            build the host tools
 #   make preview    render all presets to out/ (11025 Hz, plus Glass E at 22050)
+#   make retune     render live-retune demos to out/<slug>-retune.wav
 #   make python     render the Python prototype to out/python/ for A/B listening
 #   make seam       check every loop in out/ for clicks at the loop point
 #   make test       run the host tests
@@ -26,12 +27,18 @@ CORE_SRC := $(wildcard core/*.c)
 CORE_HDR := $(wildcard core/*.h)
 ARM_OBJ  := $(patsubst core/%.c,build/arm/%.o,$(CORE_SRC))
 
-.PHONY: tools preview python seam test arm all-checks clean
+.PHONY: tools preview retune python seam test arm all-checks clean
 
-tools: build/drone_preview build/seamcheck build/test_core
+tools: build/drone_preview build/retune_demo build/seamcheck build/test_core
 
 build/drone_preview: preview/drone_preview.c $(CORE_SRC) $(CORE_HDR) | build
 	$(CC) $(CFLAGS) -o $@ preview/drone_preview.c $(CORE_SRC)
+
+build/retune_demo: preview/retune_demo.c $(CORE_SRC) $(CORE_HDR) | build
+	$(CC) $(CFLAGS) -o $@ preview/retune_demo.c $(CORE_SRC)
+
+retune: build/retune_demo | out
+	build/retune_demo -o out
 
 build/seamcheck: preview/seamcheck.c | build
 	$(CC) $(CFLAGS) -o $@ $<

@@ -42,6 +42,14 @@ void nal_bandnoise_init(nal_bandnoise_t *n, uint32_t seed, double lo_hz,
    rewind again. */
 int32_t nal_bandnoise_prime(nal_bandnoise_t *n);
 
+/* For streaming, where the noise never has to repeat: init with
+   frames = NAL_NOISE_FREE. Runs `settle` samples to settle the filters and
+   makes that the rewind point. Then measures the RMS over `measure` samples
+   and rewinds. Returns the RMS. Much cheaper than prime. */
+#define NAL_NOISE_FREE 0xFFFFFFFFu
+int32_t nal_bandnoise_warm(nal_bandnoise_t *n, uint32_t settle,
+                           uint32_t measure);
+
 /* Back to frame 0 of the loop. */
 void nal_bandnoise_rewind(nal_bandnoise_t *n);
 

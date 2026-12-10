@@ -129,3 +129,28 @@ int32_t nal_bandnoise_prime(nal_bandnoise_t *n)
     nal_bandnoise_rewind(n);
     return peak;
 }
+
+int32_t nal_bandnoise_warm(nal_bandnoise_t *n, uint32_t settle,
+                           uint32_t measure)
+{
+    for (int s = 0; s < NAL_NOISE_SECTIONS; s++)
+        for (int k = 0; k < 4; k++) n->start_state[s][k] = 0;
+    nal_bandnoise_rewind(n);
+    for (uint32_t i = 0; i < settle; i++) nal_bandnoise_next(n);
+    for (int s = 0; s < NAL_NOISE_SECTIONS; s++) {
+        n->start_state[s][0] = n->sec[s].x1;
+        n->start_state[s][1] = n->sec[s].x2;
+        n->start_state[s][2] = n->sec[s].y1;
+        n->start_state[s][3] = n->sec[s].y2;
+    }
+    n->seed = n->rng;
+
+    uint64_t sum = 0;
+    for (uint32_t i = 0; i < measure; i++) {
+        int64_t v = nal_bandnoise_next(n);
+        sum += (uint64_t)(v * v);
+    }
+    nal_bandnoise_rewind(n);
+    uint32_t rms = nal_isqrt64(sum / (measure ? measure : 1));
+    return rms ? (int32_t)rms : 1;
+}

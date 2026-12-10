@@ -66,3 +66,15 @@ long nal_lround(double x)
 {
     return x < 0.0 ? (long)(x - 0.5) : (long)(x + 0.5);
 }
+
+uint32_t nal_isqrt64(uint64_t v)
+{
+    uint64_t r = 0, bit = (uint64_t)1 << 62;
+    while (bit > v) bit >>= 2;
+    while (bit) {
+        if (v >= r + bit) { v -= r + bit; r = (r >> 1) + bit; }
+        else r >>= 1;
+        bit >>= 2;
+    }
+    return (uint32_t)r;
+}

@@ -22,6 +22,7 @@ void nal_lphase_init(nal_lphase_t *p, uint32_t cycles, uint32_t frames,
 {
     uint64_t whole = (uint64_t)cycles << 32;
     p->frames   = frames ? frames : 1;
+    p->cycles   = cycles;
     p->step     = (uint32_t)(whole / p->frames);
     p->rem_step = (uint32_t)(whole % p->frames);
 
@@ -36,4 +37,30 @@ void nal_lphase_rewind(nal_lphase_t *p)
 {
     p->phase = p->phase0;
     p->rem = 0;
+}
+
+/* Stepping n frames adds floor(n * cycles * 2^32 / frames) to the phase. With
+   q = n * cycles mod frames that is floor(q * 2^32 / frames) modulo 2^32, and
+   the Bresenham remainder is (q * 2^32) mod frames. */
+void nal_lphase_seek(nal_lphase_t *p, uint32_t frame)
+{
+    uint64_t q = ((uint64_t)p->cycles * frame) % p->frames;
+    uint64_t big = q << 32;
+    p->phase = p->phase0 + (uint32_t)(big / p->frames);
+    p->rem = (uint32_t)(big % p->frames);
+}
+
+uint32_t nal_lphase_at(const nal_lphase_t *p, uint32_t frame)
+{
+    uint64_t q = ((uint64_t)p->cycles * frame) % p->frames;
+    return p->phase0 + (uint32_t)((q << 32) / p->frames);
+}
+
+void nal_lphase_stride(nal_lphase_t *p, uint32_t stride)
+{
+    /* Whole turns per step do not change the phase mod 2^32, so reduce. */
+    uint64_t c = ((uint64_t)p->cycles * stride) % p->frames;
+    uint64_t whole = c << 32;
+    p->step     = (uint32_t)(whole / p->frames);
+    p->rem_step = (uint32_t)(whole % p->frames);
 }

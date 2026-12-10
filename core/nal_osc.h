@@ -30,6 +30,7 @@ typedef struct {
     uint32_t rem_step;  /* (cycles * 2^32) mod frames */
     uint32_t frames;    /* loop length */
     uint32_t phase0;    /* start phase, for rewind */
+    uint32_t cycles;    /* whole cycles per loop */
 } nal_lphase_t;
 
 /* `cycles` whole cycles per loop of `frames` frames, starting at
@@ -39,6 +40,19 @@ void nal_lphase_init(nal_lphase_t *p, uint32_t cycles, uint32_t frames,
 
 /* Back to frame 0. */
 void nal_lphase_rewind(nal_lphase_t *p);
+
+/* Jump to `frame` (taken modulo the loop). Lands on exactly the state that
+   stepping there one frame at a time would reach. Uses 64-bit division, so
+   it is for setup work, not per sample. */
+void nal_lphase_seek(nal_lphase_t *p, uint32_t frame);
+
+/* The phase at `frame` without moving the accumulator. Same cost as seek. */
+uint32_t nal_lphase_at(const nal_lphase_t *p, uint32_t frame);
+
+/* Make next() advance `stride` frames at a time, still exactly. After a
+   rewind, the m-th call returns the phase of frame m * stride. Stride 1 is
+   normal playback. */
+void nal_lphase_stride(nal_lphase_t *p, uint32_t stride);
 
 /* Phase for the current frame, then advance one frame. */
 static inline uint32_t nal_lphase_next(nal_lphase_t *p)

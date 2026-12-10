@@ -22,9 +22,21 @@ nano-drone uses this backend unchanged, with `nal_drone_stream()` as the pull. N
 | Glass E | 10.2 % |
 | Wind F | 12 % |
 
-- `nal_drone_prepare()` for Tanpura D took 1,081 ms. It runs on the UI thread, so the screen freezes for that long. It is mostly the measuring pass over one 8 s loop period. Worth making cheaper before live retuning.
+- `nal_drone_prepare()` for Tanpura D took 1,081 ms. It runs on the UI thread, so the screen freezes for that long. It is mostly the measuring pass over one 8 s loop period. Milestone 3 fixed this (below).
 - Right after unplugging from USB, the first drone showed about 80 % "DSP" and clicked once a second, then settled. DSP is wall-clock time, so the OS was busy with something else. Late UI ticks let the chain run dry, and every 1.28 s block restarted with a fade. To confirm: start a drone again a few minutes after unplugging.
 - Entrain itself also clicks now and then on this device. Its backend notes a fallback (`g_duration_bad`) that costs "a faint click per join", which may be the cause.
+
+### Milestone 3: live retune
+
+Stream mode (`nal_drone_begin_stream()` plus `nal_drone_step()`) makes prepare cheap enough to run between UI ticks:
+
+- A 60 s period instead of 8 s. Nothing loops in stream mode, so the period only sets LFO and detune cycle counts.
+- The level is measured on every 48th frame, with exact strided phase. On the host this lands within 0.5 dB of the full pass for all four presets.
+- Noise runs free. Its peak is estimated as 4.6 times its RMS after a short warm-up.
+- Wavetables are built with half the work (odd symmetry) and reused from the playing drone when nothing about them changed.
+- `core/nal_player.c` holds two drones. A change prepares the second one in slices, lines its phases up with the first (`nal_drone_sync()`), then crossfades over 1 s and swaps.
+
+Measured on Art's iPod: DSP sits around 13 % and peaks near 16 % during a crossfade, when two drones render at once. Sliders stay responsive while a change prepares. No clicks during retunes.
 
 ## The file path (still true, now the fallback)
 

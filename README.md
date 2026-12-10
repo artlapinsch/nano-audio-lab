@@ -20,6 +20,7 @@ make test       # host tests: seamless loops, accuracy, levels
 make preview    # render the drone presets to out/
 make python     # render the Python prototype to out/python/ (needs numpy)
 make seam       # check every loop in out/ for a click at the loop point
+make retune     # simulate live retuning on the device, write out/<preset>-retune.wav
 make arm        # compile core/ for the iPod and check it needs no libc
 ```
 
@@ -32,6 +33,7 @@ make arm        # compile core/ for the iPod and check it needs no libc
 - `core/nal_osc.h` steps every oscillator by exactly `cycles / frames` of a turn, so after one loop each one is back at its start phase, bit for bit.
 - `core/nal_noise.c` makes band-limited noise loop: the white source repeats every loop, and the filters are run once around the loop first so their state at the end matches the start.
 - Loops are 16 s at 11025 Hz or 8 s at 22050 Hz: 705,600 bytes, inside the 768 KiB budget.
+- Stream mode uses a 60 s period and prepares in small steps. `core/nal_player.c` crossfades between two drones for live changes, and `core/nal_tune.c` maps a Tune page (root, chord, five sliders) onto drone params.
 
 ## Apps built on this
 

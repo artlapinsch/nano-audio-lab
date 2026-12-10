@@ -9,6 +9,8 @@
 #ifndef NAL_MATH_H
 #define NAL_MATH_H
 
+#include <stdint.h>
+
 #define NAL_PI     3.14159265358979323846
 #define NAL_TWO_PI 6.28318530717958647693
 
@@ -26,5 +28,8 @@ double nal_tanh(double x);
 
 /* Round to nearest, halves away from zero. */
 long nal_lround(double x);
+
+/* floor(sqrt(v)), integer only. */
+uint32_t nal_isqrt64(uint64_t v);
 
 #endif /* NAL_MATH_H */
