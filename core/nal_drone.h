@@ -72,7 +72,8 @@ typedef struct {
     nal_bandnoise_t noise_l, noise_r;
     int32_t noise_k_l, noise_k_r;         /* noise scale, Q16 */
     int32_t tonal_peak_l, tonal_peak_r;   /* from the measuring pass */
-    int32_t out_gain_q16;                 /* mix -> int16 with headroom */
+    int32_t mix_peak;                     /* loudest raw mix sample, both ch */
+    uint64_t sat_scale;                   /* |mix| -> saturation table pos */
     int16_t table[NAL_DRONE_MAX_VOICES][NAL_DRONE_LEVELS][NAL_WT_SIZE + 1];
     int16_t sat[NAL_SAT_SIZE + 2];        /* tanh curve, 0..1 -> 0..0.89 */
     int32_t scratch[NAL_DRONE_LEVELS][NAL_WT_SIZE];
@@ -80,13 +81,19 @@ typedef struct {
 
 /* Set up a drone: plan the loop at `rate` (0 = p->rate) with the default
    length, build tables, prime the noise, measure levels. Takes one silent
-   pass over the loop. Returns 0, or -1 for bad parameters. */
+   pass over the loop, two when there is noise. Leaves the drone at frame 0,
+   ready to stream. Returns 0, or -1 for bad parameters. */
 int nal_drone_prepare(nal_drone_t *d, const nal_drone_params_t *p,
                       uint32_t rate);
 
-/* Render `frames` frames of 16-bit interleaved stereo from the loop start.
-   Pass d->loop.frames for one loop. More than that keeps going, seamlessly,
-   which is what the tests use to prove the loop point is clean. */
+/* Continue the sound: the next `frames` frames of 16-bit interleaved stereo.
+   This is the device path, pulled a chunk at a time by the audio backend. It
+   never ends; it repeats every d->loop.frames frames. */
+void nal_drone_stream(nal_drone_t *d, int16_t *out, uint32_t frames);
+
+/* Rewind, then stream `frames` frames. Pass d->loop.frames for one loop.
+   More than that keeps going, seamlessly, which is what the tests use to
+   prove the loop point is clean. */
 void nal_drone_render(nal_drone_t *d, int16_t *out, uint32_t frames);
 
 /* Low level, for tests: rewind, then pull the raw tonal mix one frame at a

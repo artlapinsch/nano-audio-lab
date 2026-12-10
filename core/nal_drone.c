@@ -124,6 +124,26 @@ void nal_drone_tonal_next(nal_drone_t *d, int32_t *lout, int32_t *rout)
     *rout = rsum;
 }
 
+/* Tonal mix plus the noise layer, before normalization. */
+static void mix_next(nal_drone_t *d, int32_t *lout, int32_t *rout)
+{
+    int32_t l, r;
+    nal_drone_tonal_next(d, &l, &r);
+    if (d->p.noise > 0.0) {
+        /* swell: 0.6 + 0.4 * lfo */
+        int32_t gl = 19661 + ((nal_lfo_q15(nal_lphase_next(&d->swell_l))
+                               * 13107) >> 15);
+        int32_t gr = 19661 + ((nal_lfo_q15(nal_lphase_next(&d->swell_r))
+                               * 13107) >> 15);
+        int64_t nl = ((int64_t)nal_bandnoise_next(&d->noise_l) * gl) >> 15;
+        int64_t nr = ((int64_t)nal_bandnoise_next(&d->noise_r) * gr) >> 15;
+        l += (int32_t)((nl * d->noise_k_l) >> 16);
+        r += (int32_t)((nr * d->noise_k_r) >> 16);
+    }
+    *lout = l;
+    *rout = r;
+}
+
 int nal_drone_prepare(nal_drone_t *d, const nal_drone_params_t *p,
                       uint32_t rate)
 {
@@ -203,63 +223,56 @@ int nal_drone_prepare(nal_drone_t *d, const nal_drone_params_t *p,
     d->noise_k_l = (int32_t)nal_lround(noise * pl / npk_l * 65536.0);
     d->noise_k_r = (int32_t)nal_lround(noise * pr / npk_r * 65536.0);
 
-    /* Worst case after adding noise is peak * (1 + noise). Scale that to
-       full int16 so the stored mix keeps as many bits as it can. */
-    double bound = (pl > pr ? pl : pr) * (1.0 + noise) + 1.0;
-    d->out_gain_q16 = (int32_t)(32767.0 * 65536.0 / bound);
+    /* The prototype normalizes the final mix by its loudest sample. Without
+       noise that is the tonal peak. With noise it takes a second pass. */
+    int32_t mp = pl > pr ? pl : pr;
+    if (p->noise > 0.0) {
+        nal_drone_rewind(d);
+        mp = 1;
+        for (uint32_t k = 0; k < n; k++) {
+            int32_t l, r;
+            mix_next(d, &l, &r);
+            if (l < 0) l = -l;
+            if (r < 0) r = -r;
+            if (l > mp) mp = l;
+            if (r > mp) mp = r;
+        }
+    }
+    d->mix_peak = mp;
+    /* Saturation table position in Q15: |mix| * NAL_SAT_SIZE / mix_peak. */
+    d->sat_scale = ((uint64_t)NAL_SAT_SIZE << 31) / (uint32_t)mp;
+
+    nal_drone_rewind(d);
     return 0;
 }
 
-static int16_t clamp16(int32_t v)
+/* y = tanh(1.2 x / peak) / tanh(1.2) * 0.89, from the table. */
+static inline int16_t saturate(const nal_drone_t *d, int32_t v)
 {
-    if (v > 32767) return 32767;
-    if (v < -32767) return -32767;
-    return (int16_t)v;
+    uint32_t a = (uint32_t)(v < 0 ? -v : v);
+    uint32_t pos = (uint32_t)(((uint64_t)a * d->sat_scale) >> 16);
+    uint32_t idx = pos >> 15;
+    int32_t fr = (int32_t)(pos & 0x7FFFu);
+    if (idx >= NAL_SAT_SIZE) { idx = NAL_SAT_SIZE; fr = 0; }
+    int32_t y0 = d->sat[idx], y1 = d->sat[idx + 1];
+    int32_t y = y0 + (((y1 - y0) * fr) >> 15);
+    return (int16_t)(v < 0 ? -y : y);
+}
+
+void nal_drone_stream(nal_drone_t *d, int16_t *out, uint32_t frames)
+{
+    for (uint32_t k = 0; k < frames; k++) {
+        int32_t l, r;
+        mix_next(d, &l, &r);
+        out[2 * k] = saturate(d, l);
+        out[2 * k + 1] = saturate(d, r);
+    }
 }
 
 void nal_drone_render(nal_drone_t *d, int16_t *out, uint32_t frames)
 {
-    int noise_on = d->p.noise > 0.0;
-    int32_t peak = 1;
-
     nal_drone_rewind(d);
-    for (uint32_t k = 0; k < frames; k++) {
-        int32_t l, r;
-        nal_drone_tonal_next(d, &l, &r);
-        if (noise_on) {
-            /* swell: 0.6 + 0.4 * lfo */
-            int32_t gl = 19661 + ((nal_lfo_q15(nal_lphase_next(&d->swell_l))
-                                   * 13107) >> 15);
-            int32_t gr = 19661 + ((nal_lfo_q15(nal_lphase_next(&d->swell_r))
-                                   * 13107) >> 15);
-            int64_t nl = ((int64_t)nal_bandnoise_next(&d->noise_l) * gl) >> 15;
-            int64_t nr = ((int64_t)nal_bandnoise_next(&d->noise_r) * gr) >> 15;
-            l += (int32_t)((nl * d->noise_k_l) >> 16);
-            r += (int32_t)((nr * d->noise_k_r) >> 16);
-        }
-        int16_t sl = clamp16((int32_t)(((int64_t)l * d->out_gain_q16) >> 16));
-        int16_t sr = clamp16((int32_t)(((int64_t)r * d->out_gain_q16) >> 16));
-        out[2 * k] = sl;
-        out[2 * k + 1] = sr;
-        int32_t al = sl < 0 ? -sl : sl, ar = sr < 0 ? -sr : sr;
-        if (al > peak) peak = al;
-        if (ar > peak) peak = ar;
-    }
-
-    /* Saturate in place: y = tanh(1.2 x / peak) / tanh(1.2) * 0.89,
-       from the lookup table with linear interpolation. */
-    uint64_t rq = ((uint64_t)NAL_SAT_SIZE << 31) / (uint32_t)peak;
-    for (uint32_t k = 0; k < 2 * frames; k++) {
-        int32_t s = out[k];
-        uint32_t a = (uint32_t)(s < 0 ? -s : s);
-        uint32_t pos = (uint32_t)(((uint64_t)a * rq) >> 16);
-        uint32_t idx = pos >> 15;
-        int32_t fr = (int32_t)(pos & 0x7FFFu);
-        if (idx >= NAL_SAT_SIZE) { idx = NAL_SAT_SIZE; fr = 0; }
-        int32_t y0 = d->sat[idx], y1 = d->sat[idx + 1];
-        int32_t y = y0 + (((y1 - y0) * fr) >> 15);
-        out[k] = (int16_t)(s < 0 ? -y : y);
-    }
+    nal_drone_stream(d, out, frames);
 }
 
 double nal_drone_voice_hz(const nal_drone_t *d, int i, int twin)

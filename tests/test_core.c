@@ -152,6 +152,18 @@ static void test_seamless(int idx, uint32_t rate)
         if (abs(two[i]) > peak) peak = abs(two[i]);
     }
     int same = !memcmp(one, two, (size_t)n * 2 * sizeof *one);
+
+    /* Streaming in the device backend's 250 ms chunks must give the same
+       samples as one long render, wherever the chunk edges fall. */
+    nal_drone_rewind(&g_d);
+    const uint32_t chunk = 5512;
+    for (uint32_t at = 0; at < n; at += chunk) {
+        uint32_t len = n - at < chunk ? n - at : chunk;
+        nal_drone_stream(&g_d, one + (size_t)at * 2, len);
+    }
+    int chunked = !memcmp(one, two, (size_t)n * 2 * sizeof *one);
+    CHECK(chunked, "%s: chunked streaming differs from one render",
+          nal_presets[idx].name);
     printf("  %-11s %5u Hz  loop 2 vs loop 1: max diff %d LSB (%u samples differ)  peak %d  repeatable %s\n",
            nal_presets[idx].name, rate, maxdiff, ndiff, peak, same ? "yes" : "no");
     CHECK(maxdiff <= 1, "%s: loop point is not seamless", nal_presets[idx].name);
