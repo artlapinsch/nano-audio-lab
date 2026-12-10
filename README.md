@@ -2,7 +2,7 @@
 
 Audio experiments for the iPod nano 7th generation, built on [NanoApps](https://github.com/nfzerox/NanoApps).
 
-The iPod nano cannot stream audio from homebrew apps. It can only play WAV files. So everything here works by rendering seamless loops and crossfading between them. See [docs/AUDIO.md](docs/AUDIO.md).
+The synth core renders sound that repeats seamlessly, so it can play as a loop file or stream forever. On the iPod it streams through NanoApps' chained PCM backend. See [docs/AUDIO.md](docs/AUDIO.md).
 
 ## Contents
 
